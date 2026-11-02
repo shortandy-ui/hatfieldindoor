@@ -1086,9 +1086,15 @@ function LeagueSetup({ data, persist, activeLeagueId, setActiveLeagueId, flash, 
 
   useEffect(() => {
     setNameDraft(data.leagues[activeLeagueId].teams);
+  }, [activeLeagueId, data]);
+
+  // Only clear the team-leaders paste box when switching leagues — not on every
+  // data change — so a failed save (which still updates local state optimistically)
+  // never wipes out what the admin typed.
+  useEffect(() => {
     setLeadersPasteText("");
     setLeadersPasteErrors([]);
-  }, [activeLeagueId, data]);
+  }, [activeLeagueId]);
 
   const chooseSize = async (size) => {
     if (league.matches.length > 0) {
@@ -1100,16 +1106,16 @@ function LeagueSetup({ data, persist, activeLeagueId, setActiveLeagueId, flash, 
       calendar: league.calendar || { startYear: defaultSeasonYear(), excluded: [] },
       teamLeaders: league.teamLeaders || [],
     };
-    await persist(next);
+    const ok = await persist(next);
     setNameDraft(defaultTeams(size));
-    flash(`${meta.name} set to ${size} teams`);
+    flash(ok ? `${meta.name} set to ${size} teams` : "Couldn't reach the server — try saving again in a moment");
   };
 
   const saveNames = async () => {
     const next = structuredClone(data);
     next.leagues[activeLeagueId].teams = nameDraft.map((n, i) => n.trim() || `Team ${i + 1}`);
-    await persist(next);
-    flash("Team names saved");
+    const ok = await persist(next);
+    flash(ok ? "Team names saved" : "Couldn't reach the server — try saving again in a moment");
   };
 
   const loadPastedLeaders = async () => {
@@ -1141,9 +1147,11 @@ function LeagueSetup({ data, persist, activeLeagueId, setActiveLeagueId, flash, 
     setLeadersPasteErrors([]);
     const next = structuredClone(data);
     next.leagues[activeLeagueId].teamLeaders = leaders;
-    await persist(next);
-    setLeadersPasteText("");
-    flash(`${meta.name}: ${leaders.length} team leader${leaders.length === 1 ? "" : "s"} saved`);
+    const ok = await persist(next);
+    if (ok) setLeadersPasteText("");
+    flash(ok
+      ? `${meta.name}: ${leaders.length} team leader${leaders.length === 1 ? "" : "s"} saved`
+      : "Couldn't reach the server — nothing was lost, your pasted text is still here. Try again.");
   };
 
   const generate = async () => {
@@ -1155,8 +1163,8 @@ function LeagueSetup({ data, persist, activeLeagueId, setActiveLeagueId, flash, 
     const next = structuredClone(data);
     next.leagues[activeLeagueId].matches = matches;
     next.leagues[activeLeagueId].locked = false;
-    await persist(next);
-    flash(`Fixtures generated: ${weekCount} weeks, ${matches.length} matches`);
+    const ok = await persist(next);
+    flash(ok ? `Fixtures generated: ${weekCount} weeks, ${matches.length} matches` : "Couldn't reach the server — try saving again in a moment");
   };
 
   const weekDates = {};
@@ -1195,8 +1203,8 @@ function LeagueSetup({ data, persist, activeLeagueId, setActiveLeagueId, flash, 
     const cal = next.leagues[activeLeagueId].calendar;
     const toAdd = candidateDates.filter((d) => d >= from && d <= to);
     cal.excluded = Array.from(new Set([...cal.excluded, ...toAdd]));
-    await persist(next);
-    flash("Christmas & New Year dates excluded");
+    const ok = await persist(next);
+    flash(ok ? "Christmas & New Year dates excluded" : "Couldn't reach the server — try saving again in a moment");
   };
 
   const applyCalendarDates = async () => {
@@ -1210,8 +1218,10 @@ function LeagueSetup({ data, persist, activeLeagueId, setActiveLeagueId, flash, 
       if (!included[i]) return;
       next.leagues[activeLeagueId].matches.forEach((m) => { if (m.week === w) m.date = included[i]; });
     });
-    await persist(next);
-    flash(`Dates applied to ${Math.min(included.length, weekNums.length)} weeks`);
+    const ok = await persist(next);
+    flash(ok
+      ? `Dates applied to ${Math.min(included.length, weekNums.length)} weeks`
+      : "Couldn't reach the server — try saving again in a moment");
   };
 
   return (
@@ -1437,9 +1447,13 @@ function BackupsPanel({ data, persist, flash }) {
       if (!res) { flash("That backup could not be found"); return; }
       const snapshot = JSON.parse(res.value);
       await saveBackup(data, "Auto-saved before restore"); // safety net for the restore itself
-      await persist(snapshot);
-      setRestoring(null);
-      flash("Backup restored");
+      const ok = await persist(snapshot);
+      if (ok) {
+        setRestoring(null);
+        flash("Backup restored");
+      } else {
+        flash("Couldn't reach the server — the restore did not save, try again");
+      }
     } catch (e) {
       flash("Restore failed — try again");
     }
@@ -1518,12 +1532,16 @@ function ResetPanel({ data, persist, flash }) {
       const next = structuredClone(data);
       next.seasonYear = defaultSeasonYear();
       LEAGUES.forEach((l) => {
-        next.leagues[l.id] = { size: null, teams: [], matches: [], locked: false, calendar: { startYear: defaultSeasonYear(), excluded: [] } };
+        next.leagues[l.id] = { size: null, teams: [], matches: [], locked: false, calendar: { startYear: defaultSeasonYear(), excluded: [] }, teamLeaders: [] };
       });
-      await persist(next);
-      setLastSnapshot({ data: structuredClone(data), ts: backupTs });
-      setConfirming(false);
-      flash("All leagues reset for the new season");
+      const ok = await persist(next);
+      if (ok) {
+        setLastSnapshot({ data: structuredClone(data), ts: backupTs });
+        setConfirming(false);
+        flash("All leagues reset for the new season");
+      } else {
+        flash("Couldn't reach the server — the reset did not save. Your data is unchanged, try again.");
+      }
     } finally {
       setBusy(false);
     }
@@ -1531,9 +1549,13 @@ function ResetPanel({ data, persist, flash }) {
 
   const undoReset = async () => {
     if (!lastSnapshot) return;
-    await persist(lastSnapshot.data);
-    setLastSnapshot(null);
-    flash("Reset undone — last season's data is back");
+    const ok = await persist(lastSnapshot.data);
+    if (ok) {
+      setLastSnapshot(null);
+      flash("Reset undone — last season's data is back");
+    } else {
+      flash("Couldn't reach the server — try again in a moment");
+    }
   };
 
   const canConfirm = understood && phrase.trim().toUpperCase() === REQUIRED_PHRASE;
