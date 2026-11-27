@@ -196,16 +196,27 @@ async function saveRemote(data) {
   }
 }
 
+const MAX_BACKUPS = 3; // newest backups kept; older ones are removed automatically
+
 async function saveBackup(data, label) {
   const ts = new Date().toISOString();
+  // 1. Write the new backup first — nothing is ever deleted until this succeeds.
   await window.storage.set(`hatfield-backup-${ts}`, JSON.stringify(data), true);
   let index = [];
   try {
     const res = await window.storage.get("hatfield-backups-index", true);
     index = res ? JSON.parse(res.value) : [];
   } catch (e) { /* no index yet */ }
-  const nextIndex = [{ ts, label: label || "" }, ...index].slice(0, 30);
+  const combined = [{ ts, label: label || "" }, ...index];
+  const nextIndex = combined.slice(0, MAX_BACKUPS);
+  const dropped = combined.slice(MAX_BACKUPS);
+  // 2. Update the list. If this fails the error propagates and nothing is deleted.
   await window.storage.set("hatfield-backups-index", JSON.stringify(nextIndex), true);
+  // 3. Only now remove the surplus oldest backups (best effort — a failure here just
+  //    leaves an unlisted old file behind, never loses a listed backup).
+  for (const old of dropped) {
+    try { await window.storage.delete(`hatfield-backup-${old.ts}`, true); } catch (e) { /* ignore */ }
+  }
   return ts;
 }
 
